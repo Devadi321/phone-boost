@@ -44,7 +44,33 @@ struct Battery {
 }
 
 fn battery() -> Battery {
-    // Termux:API if present, else sysfs (often readable), else dumpsys via sh is blocked.
+    // Termux:API first (termux-battery-status JSON), else sysfs.
+    if let Ok(out) = std::process::Command::new("termux-battery-status").output() {
+        let text = String::from_utf8_lossy(&out.stdout);
+        let num = |key: &str| -> Option<f64> {
+            let pat = format!("\"{}\"", key);
+            let i = text.find(&pat)? + pat.len();
+            let rest = text[i..].trim_start_matches([':', ' ', '\n']);
+            let end = rest.find(|c: char| !(c.is_ascii_digit() || c == '.' || c == '-'))?;
+            rest[..end].parse().ok()
+        };
+        let string = |key: &str| -> Option<String> {
+            let pat = format!("\"{}\"", key);
+            let i = text.find(&pat)? + pat.len();
+            let rest = text[i..].trim_start_matches([':', ' ', '\n', '"']);
+            let end = rest.find('"')?;
+            Some(rest[..end].to_string())
+        };
+        if let Some(level) = num("percentage") {
+            return Battery {
+                level: Some(level as i64),
+                temp_c: num("temperature"),
+                status: string("status"),
+                health: string("health"),
+                voltage_mv: None,
+            };
+        }
+    }
     let base = "/sys/class/power_supply/battery";
     let level = read_trim(&format!("{base}/capacity")).and_then(|s| s.parse().ok());
     let temp_c = read_trim(&format!("{base}/temp"))
